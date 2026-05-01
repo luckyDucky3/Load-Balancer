@@ -61,16 +61,6 @@ public sealed class BalancingService : IBalancingService
 
         var currentDisbalance = CalculateDisbalance(processedShards);
         var currentTau = GetCurrentTau();
-        MigrationPlanResponse? plan = null;
-
-        if (currentDisbalance > currentTau)
-        {
-            plan = BuildMigrationPlan(processedShards, currentDisbalance);
-            if (plan is not null)
-            {
-                await _migrationPlanRepository.SaveAsync(plan, cancellationToken);
-            }
-        }
 
         return new BatchShardMetricsResponse(
             CapturedAtUtc: _clock.UtcNow,
@@ -78,6 +68,59 @@ public sealed class BalancingService : IBalancingService
             TauLow: _options.TauLow,
             CurrentDisbalance: currentDisbalance,
             Shards: processedShards,
+            MigrationPlan: null);
+    }
+
+    public async Task<BatchShardMetricsResponse?> EvaluateCurrentStateAsync(CancellationToken cancellationToken)
+    {
+        if (_options.ExpectedShardIds.Length == 0)
+        {
+            return null;
+        }
+
+        var latestSnapshots = await _metricsRepository.GetLatestByShardIdsAsync(
+            _options.ExpectedShardIds,
+            cancellationToken);
+
+        var knownShardIds = latestSnapshots
+            .Select(snapshot => snapshot.ShardId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (_options.ExpectedShardIds.Any(expectedShardId => !knownShardIds.Contains(expectedShardId)))
+        {
+            return null;
+        }
+
+        var now = _clock.UtcNow;
+        var metricsTtl = TimeSpan.FromSeconds(Math.Max(1, _options.MetricsTtlSeconds));
+        if (latestSnapshots.Any(snapshot => now - snapshot.CapturedAtUtc > metricsTtl))
+        {
+            return null;
+        }
+
+        var currentDisbalance = CalculateDisbalance(latestSnapshots);
+        var currentTau = GetCurrentTau();
+        MigrationPlanResponse? plan = null;
+
+        var existingPlans = await _migrationPlanRepository.GetAllAsync(cancellationToken);
+        var hasActivePlan = existingPlans.Any(existingPlan =>
+            existingPlan.Status is MigrationPlanStatus.Pending or MigrationPlanStatus.InProgress);
+
+        if (!hasActivePlan && currentDisbalance > currentTau)
+        {
+            plan = BuildMigrationPlan(latestSnapshots, currentDisbalance);
+            if (plan is not null)
+            {
+                await _migrationPlanRepository.SaveAsync(plan, cancellationToken);
+            }
+        }
+
+        return new BatchShardMetricsResponse(
+            CapturedAtUtc: now,
+            Tau: currentTau,
+            TauLow: _options.TauLow,
+            CurrentDisbalance: currentDisbalance,
+            Shards: latestSnapshots,
             MigrationPlan: plan);
     }
 
@@ -99,7 +142,7 @@ public sealed class BalancingService : IBalancingService
         }
 
         var plan = await _migrationPlanRepository.GetByIdAsync(planId, cancellationToken);
-        if (plan is null || plan.Evaluation is not null)
+        if (plan is null || plan.Evaluation is not null || plan.Status != MigrationPlanStatus.InProgress)
         {
             return null;
         }
@@ -110,10 +153,6 @@ public sealed class BalancingService : IBalancingService
         var disbalanceBefore = CalculateDisbalance(beforeSnapshots);
         var disbalanceAfter = CalculateDisbalance(afterSnapshots);
         var dBeforeMinusAfter = Math.Round(disbalanceBefore - disbalanceAfter, 6);
-
-        var responseBefore = beforeSnapshots.Average(s => s.AverageResponseTimeMs);
-        var responseAfter = afterSnapshots.Average(s => s.AverageResponseTimeMs);
-        var tBeforeMinusAfter = Math.Round(responseBefore - responseAfter, 6);
 
         var sourceBefore = beforeSnapshots.FirstOrDefault(s => s.ShardId == plan.SourceShardId);
         var targetAfter = afterSnapshots.FirstOrDefault(s => s.ShardId == plan.TargetShardId);
@@ -129,9 +168,8 @@ public sealed class BalancingService : IBalancingService
             targetAfter);
 
         var deltaP =
-            _options.K1 * dBeforeMinusAfter +
-            _options.K2 * (tBeforeMinusAfter / Math.Max(1m, responseBefore)) -
-            _options.K3 * migrationCost;
+            _options.K1 * dBeforeMinusAfter -
+            _options.K2 * migrationCost;
 
         var roundedDeltaP = Math.Round(deltaP, 6);
         var outcome = ClassifyOutcome(roundedDeltaP);
@@ -141,14 +179,18 @@ public sealed class BalancingService : IBalancingService
         var evaluation = new MigrationEvaluationResponse(
             EvaluatedAtUtc: _clock.UtcNow,
             DBeforeMinusAfter: dBeforeMinusAfter,
-            TBeforeMinusAfter: tBeforeMinusAfter,
             ActualMigrationCost: migrationCost,
             DeltaP: roundedDeltaP,
             Outcome: outcome,
             TauBefore: tauBefore,
             TauAfter: tauAfter);
 
-        var updatedPlan = plan with { Evaluation = evaluation };
+        var updatedPlan = plan with
+        {
+            Evaluation = evaluation,
+            Status = MigrationPlanStatus.Completed,
+            LeaseExpiresAtUtc = null
+        };
         await _migrationPlanRepository.UpdateAsync(updatedPlan, cancellationToken);
 
         return new MigrationCompletionResponse(plan.PlanId, evaluation);
@@ -187,7 +229,6 @@ public sealed class BalancingService : IBalancingService
             RamUsage: normalizedRam,
             IoUsage: normalizedIo,
             RequestLoadRatio: normalizedRequests,
-            AverageResponseTimeMs: input.AverageResponseTimeMs,
             Weight: Math.Round(weight, 6),
             Tenants: tenantWeights);
     }

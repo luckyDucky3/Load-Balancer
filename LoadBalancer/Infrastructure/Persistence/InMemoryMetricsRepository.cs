@@ -31,4 +31,19 @@ public sealed class InMemoryMetricsRepository : IMetricsRepository
     {
         return Task.FromResult<IReadOnlyCollection<ProcessedShardSnapshot>>(_storage.ToArray());
     }
+
+    public Task<IReadOnlyList<ProcessedShardSnapshot>> GetLatestByShardIdsAsync(
+        IReadOnlyCollection<string> shardIds,
+        CancellationToken cancellationToken)
+    {
+        var requestedShardIds = new HashSet<string>(shardIds, StringComparer.OrdinalIgnoreCase);
+
+        var latestSnapshots = _storage
+            .Where(snapshot => requestedShardIds.Contains(snapshot.ShardId))
+            .GroupBy(snapshot => snapshot.ShardId, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderByDescending(snapshot => snapshot.CapturedAtUtc).First())
+            .ToArray();
+
+        return Task.FromResult<IReadOnlyList<ProcessedShardSnapshot>>(latestSnapshots);
+    }
 }

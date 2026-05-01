@@ -16,6 +16,8 @@ public interface IBalancingService
     /// <returns>Итог расчета по батчу, включая рассчитанные веса и, возможно, план миграции.</returns>
     Task<BatchShardMetricsResponse> ProcessBatchAsync(BatchShardMetricsRequest request, CancellationToken cancellationToken);
 
+    Task<BatchShardMetricsResponse?> EvaluateCurrentStateAsync(CancellationToken cancellationToken);
+
     /// <summary>
     /// Завершает ранее созданный план миграции, рассчитывая фактический эффект по метрикам до и после выполнения.
     /// </summary>

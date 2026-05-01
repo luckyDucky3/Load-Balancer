@@ -20,4 +20,8 @@ public interface IMetricsRepository
     /// <param name="cancellationToken">Токен отмены операции.</param>
     /// <returns>Коллекция сохраненных снимков шардов.</returns>
     Task<IReadOnlyCollection<ProcessedShardSnapshot>> GetAllAsync(CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<ProcessedShardSnapshot>> GetLatestByShardIdsAsync(
+        IReadOnlyCollection<string> shardIds,
+        CancellationToken cancellationToken);
 }

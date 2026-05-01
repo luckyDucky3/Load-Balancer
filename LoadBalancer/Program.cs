@@ -15,6 +15,7 @@ builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.AddSingleton<IMetricsRepository, InMemoryMetricsRepository>();
 builder.Services.AddSingleton<IMigrationPlanRepository, InMemoryMigrationPlanRepository>();
 builder.Services.AddSingleton<IBalancingService, BalancingService>();
+builder.Services.AddHostedService<BalancingEvaluationWorker>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
@@ -59,6 +60,40 @@ app.MapPost("/api/migrations/plans/{planId:guid}/complete", async (
     })
     .WithName("CompleteMigration")
     .WithSummary("Получает фактические метрики до и после миграции, считает DeltaP и адаптирует tau.");
+
+app.MapPost("/api/migrations/plans/{planId:guid}/lease", async (
+        Guid planId,
+        [FromBody] AcquireMigrationPlanLeaseRequest request,
+        IMigrationPlanRepository repository,
+        IClock clock,
+        Microsoft.Extensions.Options.IOptions<BalancingOptions> options,
+        CancellationToken cancellationToken) =>
+    {
+        if (string.IsNullOrWhiteSpace(request.LeaseOwner))
+        {
+            return Results.BadRequest(new { error = "leaseOwner is required." });
+        }
+
+        var existingPlan = await repository.GetByIdAsync(planId, cancellationToken);
+        if (existingPlan is null)
+        {
+            return Results.NotFound(new { error = $"Migration plan '{planId}' was not found." });
+        }
+
+        var leaseDuration = TimeSpan.FromSeconds(Math.Max(1, options.Value.MigrationPlanLeaseSeconds));
+        var leasedPlan = await repository.TryAcquireLeaseAsync(
+            planId,
+            request.LeaseOwner,
+            clock.UtcNow,
+            leaseDuration,
+            cancellationToken);
+
+        return leasedPlan is null
+            ? Results.Conflict(new { error = $"Migration plan '{planId}' cannot be leased in its current state." })
+            : Results.Ok(leasedPlan);
+    })
+    .WithName("AcquireMigrationPlanLease")
+    .WithSummary("РџРµСЂРµРІРѕРґРёС‚ РїР»Р°РЅ РјРёРіСЂР°С†РёРё РІ СЂР°Р±РѕС‚Сѓ Рё РІС‹РґР°РµС‚ lease РёСЃРїРѕР»РЅРёС‚РµР»СЋ.");
 
 app.MapGet("/api/migrations/plans", async (IMigrationPlanRepository repository, CancellationToken cancellationToken) =>
     {

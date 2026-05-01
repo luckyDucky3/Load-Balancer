@@ -1,3 +1,5 @@
+using LoadBalancer.Domain.Enums;
+
 namespace LoadBalancer.Contracts.Responses;
 
 /// <summary>
@@ -25,4 +27,7 @@ public sealed record MigrationPlanResponse(
     decimal TenantRequestShare,
     decimal TenantDataSizeGb,
     string Reason,
-    MigrationEvaluationResponse? Evaluation);
+    MigrationEvaluationResponse? Evaluation,
+    MigrationPlanStatus Status = MigrationPlanStatus.Pending,
+    string? LeaseOwner = null,
+    DateTime? LeaseExpiresAtUtc = null);

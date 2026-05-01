@@ -29,6 +29,13 @@ public interface IMigrationPlanRepository
     /// <param name="cancellationToken">Токен отмены операции.</param>
     Task UpdateAsync(MigrationPlanResponse plan, CancellationToken cancellationToken);
 
+    Task<MigrationPlanResponse?> TryAcquireLeaseAsync(
+        Guid planId,
+        string leaseOwner,
+        DateTime nowUtc,
+        TimeSpan leaseDuration,
+        CancellationToken cancellationToken);
+
     /// <summary>
     /// Возвращает все сохраненные планы миграции.
     /// </summary>

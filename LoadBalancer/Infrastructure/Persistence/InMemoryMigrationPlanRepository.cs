@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using LoadBalancer.Abstractions.Repositories;
 using LoadBalancer.Contracts.Responses;
+using LoadBalancer.Domain.Enums;
 
 namespace LoadBalancer.Infrastructure.Persistence;
 
@@ -10,6 +11,7 @@ namespace LoadBalancer.Infrastructure.Persistence;
 public sealed class InMemoryMigrationPlanRepository : IMigrationPlanRepository
 {
     private readonly ConcurrentDictionary<Guid, MigrationPlanResponse> _storage = new();
+    private readonly object _leaseLock = new();
 
     /// <summary>
     /// Сохраняет новый план в памяти процесса.
@@ -43,6 +45,42 @@ public sealed class InMemoryMigrationPlanRepository : IMigrationPlanRepository
     {
         _storage[plan.PlanId] = plan;
         return Task.CompletedTask;
+    }
+
+    public Task<MigrationPlanResponse?> TryAcquireLeaseAsync(
+        Guid planId,
+        string leaseOwner,
+        DateTime nowUtc,
+        TimeSpan leaseDuration,
+        CancellationToken cancellationToken)
+    {
+        lock (_leaseLock)
+        {
+            if (!_storage.TryGetValue(planId, out var plan))
+            {
+                return Task.FromResult<MigrationPlanResponse?>(null);
+            }
+
+            var leaseExpired = plan.LeaseExpiresAtUtc is null || plan.LeaseExpiresAtUtc <= nowUtc;
+            var canAcquire =
+                plan.Status == MigrationPlanStatus.Pending ||
+                (plan.Status == MigrationPlanStatus.InProgress && leaseExpired);
+
+            if (!canAcquire || plan.Evaluation is not null)
+            {
+                return Task.FromResult<MigrationPlanResponse?>(null);
+            }
+
+            var updatedPlan = plan with
+            {
+                Status = MigrationPlanStatus.InProgress,
+                LeaseOwner = leaseOwner,
+                LeaseExpiresAtUtc = nowUtc.Add(leaseDuration)
+            };
+
+            _storage[planId] = updatedPlan;
+            return Task.FromResult<MigrationPlanResponse?>(updatedPlan);
+        }
     }
 
     /// <summary>

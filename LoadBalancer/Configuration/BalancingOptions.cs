@@ -41,14 +41,9 @@ public sealed class BalancingOptions
     public decimal K1 { get; init; } = 0.4m;
 
     /// <summary>
-    /// Коэффициент влияния улучшения времени отклика в формуле <c>DeltaP</c>.
-    /// </summary>
-    public decimal K2 { get; init; } = 0.4m;
-
-    /// <summary>
     /// Коэффициент штрафа за стоимость миграции в формуле <c>DeltaP</c>.
     /// </summary>
-    public decimal K3 { get; init; } = 0.2m;
+    public decimal K2 { get; init; } = 0.2m;
 
     /// <summary>
     /// Порог, по которому итоговый <c>DeltaP</c> считается положительным или отрицательным.
@@ -69,4 +64,12 @@ public sealed class BalancingOptions
     /// Максимальный ожидаемый размер данных клиента для нормализации стоимости миграции.
     /// </summary>
     public decimal MaxExpectedTenantDataSizeGb { get; init; } = 100m;
+
+    public string[] ExpectedShardIds { get; init; } = ["shard-1", "shard-2", "shard-3"];
+
+    public int EvaluationIntervalSeconds { get; init; } = 1200;
+
+    public int MetricsTtlSeconds { get; init; } = 300;
+
+    public int MigrationPlanLeaseSeconds { get; init; } = 120;
 }
