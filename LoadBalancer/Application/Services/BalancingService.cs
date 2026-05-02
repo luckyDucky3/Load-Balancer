@@ -174,7 +174,7 @@ public sealed class BalancingService : IBalancingService
         var roundedDeltaP = Math.Round(deltaP, 6);
         var outcome = ClassifyOutcome(roundedDeltaP);
         var tauBefore = GetCurrentTau();
-        var tauAfter = AdaptTau(tauBefore, outcome);
+        var tauAfter = AdaptTau(tauBefore, outcome, roundedDeltaP);
 
         var evaluation = new MigrationEvaluationResponse(
             EvaluatedAtUtc: _clock.UtcNow,
@@ -356,16 +356,21 @@ public sealed class BalancingService : IBalancingService
     /// <param name="tauBefore">Значение порога до адаптации.</param>
     /// <param name="outcome">Классификация результата миграции.</param>
     /// <returns>Новое значение порога после адаптации.</returns>
-    private decimal AdaptTau(decimal tauBefore, MigrationOutcome outcome)
+    private decimal AdaptTau(decimal tauBefore, MigrationOutcome outcome, decimal deltaP)
     {
+        var adjustment = Math.Clamp(
+            _options.TauLearningRate * Math.Abs(deltaP),
+            _options.MinTauAdjustmentStep,
+            _options.MaxTauAdjustmentStep);
+
         var tauAfter = outcome switch
         {
-            MigrationOutcome.Successful => tauBefore - _options.TauAdjustmentStep,
-            MigrationOutcome.Failed => tauBefore + _options.TauAdjustmentStep,
+            MigrationOutcome.Successful => tauBefore - adjustment,
+            MigrationOutcome.Failed => tauBefore + adjustment,
             _ => tauBefore
         };
 
-        tauAfter = Math.Clamp(tauAfter, _options.TauLow, _options.Tau);
+        tauAfter = Math.Clamp(tauAfter, _options.TauLow, _options.TauHigh);
         tauAfter = Math.Round(tauAfter, 6);
 
         lock (_tauLock)

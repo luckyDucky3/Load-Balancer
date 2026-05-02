@@ -35,6 +35,8 @@ public sealed class BalancingOptions
     /// </summary>
     public decimal TauLow { get; init; } = 0.15m;
 
+    public decimal TauHigh { get; init; } = 0.60m;
+
     /// <summary>
     /// Коэффициент влияния уменьшения дисбаланса в формуле <c>DeltaP</c>.
     /// </summary>
@@ -53,7 +55,11 @@ public sealed class BalancingOptions
     /// <summary>
     /// Шаг изменения порога <c>tau</c> после оценки завершенной миграции.
     /// </summary>
-    public decimal TauAdjustmentStep { get; init; } = 0.01m;
+    public decimal TauLearningRate { get; init; } = 0.10m;
+
+    public decimal MinTauAdjustmentStep { get; init; } = 0.002m;
+
+    public decimal MaxTauAdjustmentStep { get; init; } = 0.03m;
 
     /// <summary>
     /// Коэффициент ожидаемого влияния переноса клиента на вес шарда.

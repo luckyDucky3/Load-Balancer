@@ -1,0 +1,91 @@
+@startuml
+title Компонентная диаграмма сервиса балансировки shard-БД
+
+left to right direction
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam wrapWidth 180
+skinparam maxMessageSize 120
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam titleFontSize 16
+skinparam packageTitleFontSize 13
+
+skinparam component {
+  BackgroundColor #F8FAFC
+  BorderColor #334155
+  ArrowColor #334155
+}
+
+skinparam database {
+  BackgroundColor #F0FDF4
+  BorderColor #166534
+}
+
+actor "Оператор / тестовый сценарий" as Operator
+
+package "LoadBalancer" as LB {
+  [API метрик и миграций] as LbApi
+  [Периодическая оценка\nдисбаланса] as Evaluator
+  [Планировщик миграций\nи lease] as Planner
+  [Оценка результата\nмиграции и adaptive tau] as EvaluatorResult
+  database "In-memory хранилище\nметрик и планов" as LbStorage
+}
+
+package "Shard 1" as S1 {
+  [Sidecar 1] as SC1
+  database "PostgreSQL\nshard-1" as DB1
+}
+
+package "Shard 2" as S2 {
+  [Sidecar 2] as SC2
+  database "PostgreSQL\nshard-2" as DB2
+}
+
+package "Shard 3" as S3 {
+  [Sidecar 3] as SC3
+  database "PostgreSQL\nshard-3" as DB3
+}
+
+cloud "Docker Engine API" as DockerApi
+
+Operator --> LbApi : Просмотр планов,\nhealth-checks
+
+LbApi --> LbStorage : Сохранение метрик,\nпланов и lease
+Evaluator --> LbStorage : Чтение свежих\nметрик shard-ов
+Evaluator --> Planner : D > tau
+Planner --> LbStorage : Создание migration plan
+EvaluatorResult --> LbStorage : Сохранение результата\nи нового tau
+
+SC1 --> LbApi : POST /api/metrics/batch\nGET /api/migrations/plans\nPOST /lease, /complete
+SC2 --> LbApi : POST /api/metrics/batch\nGET /api/migrations/plans\nPOST /lease, /complete
+SC3 --> LbApi : POST /api/metrics/batch\nGET /api/migrations/plans\nPOST /lease, /complete
+
+SC1 --> DB1 : EF migrations,\nseed, метрики,\nexport/delete tenant
+SC2 --> DB2 : EF migrations,\nseed, метрики,\nexport/delete tenant
+SC3 --> DB3 : EF migrations,\nseed, метрики,\nexport/delete tenant
+
+SC1 --> DockerApi : CPU/RAM\nконтейнера DB1
+SC2 --> DockerApi : CPU/RAM\nконтейнера DB2
+SC3 --> DockerApi : CPU/RAM\nконтейнера DB3
+
+SC1 <--> SC2 : Internal API\n/import, /metrics/current
+SC1 <--> SC3 : Internal API\n/import, /metrics/current
+SC2 <--> SC3 : Internal API\n/import, /metrics/current
+
+note bottom of Planner
+План миграции содержит:
+source shard, target shard, tenant,
+status, lease owner, lease expiration.
+end note
+
+note bottom of EvaluatorResult
+DeltaP = K1 * уменьшение дисбаланса
+         - K2 * стоимость миграции
+
+tau изменяется пропорционально |DeltaP|
+в границах TauLow..TauHigh.
+end note
+
+@enduml
